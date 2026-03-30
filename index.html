@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hotdog Finder</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="logo">🌭</div>
+      <h1>Hotdog Finder</h1>
+      <p class="tagline">Find the best hotdog spots in your city</p>
+    </header>
+
+    <div class="search-box">
+      <input
+        type="text"
+        id="city-input"
+        placeholder="Enter your city (e.g. Chicago, New York)"
+        autocomplete="off"
+      />
+      <button id="search-btn">Find Hotdogs</button>
+      <button id="location-btn" title="Use my location">📍 Use My Location</button>
+    </div>
+
+    <div id="status" class="status hidden"></div>
+
+    <div id="results-header" class="results-header hidden">
+      <span id="results-count"></span>
+      <span id="results-city"></span>
+    </div>
+
+    <div id="results" class="results"></div>
+
+    <footer>
+      <p>Data from <a href="https://www.openstreetmap.org" target="_blank" rel="noopener">OpenStreetMap</a> contributors via Overpass API</p>
+    </footer>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

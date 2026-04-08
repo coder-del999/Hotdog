@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hotdog Finder</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #fff8f0;
+      color: #222;
+      min-height: 100vh;
+    }
+
+    header {
+      background: #d62828;
+      color: #fff;
+      padding: 28px 20px 24px;
+      text-align: center;
+    }
+    header h1 { font-size: 2rem; letter-spacing: -0.5px; }
+    header p  { margin-top: 6px; opacity: 0.88; font-size: 1rem; }
+
+    .search-bar {
+      display: flex;
+      gap: 8px;
+      max-width: 520px;
+      margin: 28px auto 0;
+      padding: 0 16px;
+    }
+    .search-bar input {
+      flex: 1;
+      padding: 12px 16px;
+      font-size: 1rem;
+      border: 2px solid #ddd;
+      border-radius: 8px;
+      outline: none;
+      transition: border-color 0.15s;
+      background: #fff;
+    }
+    .search-bar input:focus { border-color: #d62828; }
+    .search-bar button {
+      padding: 12px 20px;
+      font-size: 1rem;
+      font-weight: 600;
+      color: #fff;
+      background: #d62828;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s;
+    }
+    .search-bar button:hover:not(:disabled) { background: #a61c1c; }
+    .search-bar button:disabled { background: #aaa; cursor: not-allowed; }
+
+    #map-wrap {
+      max-width: 960px;
+      margin: 28px auto 0;
+      padding: 0 16px;
+      display: none;
+    }
+    #map {
+      height: 360px;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid #ddd;
+    }
+
+    .results {
+      max-width: 960px;
+      margin: 24px auto 40px;
+      padding: 0 16px;
+    }
+    .results-header {
+      font-size: 1rem;
+      color: #555;
+      margin-bottom: 14px;
+    }
+
+    .card {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      background: #fff;
+      border: 1px solid #eee;
+      border-radius: 10px;
+      padding: 14px 16px;
+      margin-bottom: 10px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.06);
+      cursor: pointer;
+      transition: box-shadow 0.15s;
+    }
+    .card:hover { box-shadow: 0 3px 10px rgba(0,0,0,0.1); }
+    .card-name { font-size: 1.05rem; font-weight: 600; }
+    .card-meta { font-size: 0.88rem; color: #666; margin-top: 3px; line-height: 1.5; }
+    .card-link {
+      flex-shrink: 0;
+      margin-left: 12px;
+      margin-top: 2px;
+      font-size: 0.85rem;
+      color: #d62828;
+      text-decoration: none;
+    }
+    .card-link:hover { text-decoration: underline; }
+
+    .status {
+      text-align: center;
+      color: #888;
+      padding: 32px 0;
+      font-size: 1rem;
+    }
+    .status.error { color: #c00; }
+
+    .empty {
+      text-align: center;
+      padding: 48px 0;
+      color: #888;
+    }
+    .empty strong { display: block; font-size: 1.1rem; color: #555; margin-bottom: 6px; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Hotdog Finder</h1>
+  <p>Find the best places to get a hotdog in your city</p>
+</header>
+
+<div class="search-bar">
+  <input id="cityInput" type="text" placeholder="Enter a city (e.g. Chicago)" autocomplete="off" />
+  <button id="searchBtn">Find Hotdogs</button>
+</div>
+
+<div id="map-wrap">
+  <div id="map"></div>
+</div>
+
+<div class="results" id="results"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  let leafletMap = null;
+  const activeMarkers = [];
+
+  document.getElementById('cityInput').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') runSearch();
+  });
+  document.getElementById('searchBtn').addEventListener('click', runSearch);
+
+  async function runSearch() {
+    const city = document.getElementById('cityInput').value.trim();
+    if (!city) return;
+
+    const btn = document.getElementById('searchBtn');
+    btn.disabled = true;
+    btn.textContent = 'Searching…';
+    setStatus('Finding hotdog spots in ' + city + '…');
+
+    try {
+      // 1. Geocode city with Nominatim
+      const geoUrl = 'https://nominatim.openstreetmap.org/search?format=json&limit=1&featuretype=city&q=' +
+                     encodeURIComponent(city);
+      const geoRes  = await fetch(geoUrl, { headers: { 'Accept-Language': 'en' } });
+      const geoData = await geoRes.json();
+
+      if (!geoData.length) {
+        setStatus('City not found. Try a different name or spelling.', true);
+        return;
+      }
+
+      const place = geoData[0];
+      const [south, north, west, east] = place.boundingbox;
+      const centerLat = parseFloat(place.lat);
+      const centerLon = parseFloat(place.lon);
+
+      // 2. Query Overpass for hotdog places within the bounding box
+      const query = [
+        '[out:json][timeout:30];',
+        '(',
+        // tagged cuisine: hotdog / hot_dog / sausage
+        '  node["amenity"~"^(fast_food|restaurant)$"]["cuisine"~"(hotdog|hot_dog|sausage)"](' +
+            south + ',' + west + ',' + north + ',' + east + ');',
+        '  way["amenity"~"^(fast_food|restaurant)$"]["cuisine"~"(hotdog|hot_dog|sausage)"](' +
+            south + ',' + west + ',' + north + ',' + east + ');',
+        // name contains "hot dog / hotdog / frankfurter / wurst"
+        '  node["amenity"~"^(fast_food|restaurant)$"]["name"~"(hotdog|hot.dog|frankfurter|wurst)","i"](' +
+            south + ',' + west + ',' + north + ',' + east + ');',
+        ');',
+        'out center body;'
+      ].join('\n');
+
+      const ovRes  = await fetch('https://overpass-api.de/api/interpreter', {
+        method: 'POST',
+        body: query,
+      });
+      const ovData = await ovRes.json();
+      const elements = ovData.elements || [];
+
+      showResults(elements, city, centerLat, centerLon);
+
+    } catch (err) {
+      setStatus('Something went wrong: ' + err.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Find Hotdogs';
+    }
+  }
+
+  function showResults(elements, city, centerLat, centerLon) {
+    // Deduplicate by name + rounded coordinates
+    const seen = new Set();
+    const places = elements.filter(function (el) {
+      const coords = getCoords(el);
+      if (!coords) return false;
+      const key = (el.tags && el.tags.name ? el.tags.name : '') +
+                  '|' + coords[0].toFixed(4) + '|' + coords[1].toFixed(4);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+
+    // Show map
+    const mapWrap = document.getElementById('map-wrap');
+    mapWrap.style.display = 'block';
+
+    if (!leafletMap) {
+      leafletMap = L.map('map').setView([centerLat, centerLon], 13);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+        maxZoom: 19,
+      }).addTo(leafletMap);
+    } else {
+      leafletMap.setView([centerLat, centerLon], 13);
+      activeMarkers.forEach(function (m) { m.remove(); });
+      activeMarkers.length = 0;
+    }
+
+    const resultsEl = document.getElementById('results');
+    resultsEl.innerHTML = '';
+
+    if (!places.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty';
+      const strong = document.createElement('strong');
+      strong.textContent = 'No hotdog spots found in ' + city;
+      const hint = document.createTextNode('Try a larger city or a different spelling.');
+      empty.appendChild(strong);
+      empty.appendChild(hint);
+      resultsEl.appendChild(empty);
+      return;
+    }
+
+    const header = document.createElement('p');
+    header.className = 'results-header';
+    header.textContent = places.length + ' hotdog spot' + (places.length !== 1 ? 's' : '') + ' found in ' + city;
+    resultsEl.appendChild(header);
+
+    places.forEach(function (el) {
+      const tags   = el.tags || {};
+      const coords = getCoords(el);
+      const name   = tags.name || 'Unnamed hotdog stand';
+
+      const addrParts = [];
+      if (tags['addr:housenumber'] || tags['addr:street']) {
+        addrParts.push(((tags['addr:housenumber'] || '') + ' ' + (tags['addr:street'] || '')).trim());
+      }
+      if (tags['addr:city']) addrParts.push(tags['addr:city']);
+      const address = addrParts.join(', ');
+      const cuisine = tags.cuisine ? tags.cuisine.replace(/_/g, ' ') : '';
+
+      // Map marker
+      const marker = L.marker(coords)
+        .addTo(leafletMap)
+        .bindPopup('<b>' + escHtml(name) + '</b>' + (address ? '<br>' + escHtml(address) : ''));
+      activeMarkers.push(marker);
+
+      // Card (safe DOM construction — no innerHTML for user-derived data)
+      const card     = document.createElement('div');
+      card.className = 'card';
+
+      const info     = document.createElement('div');
+      const nameEl   = document.createElement('div');
+      nameEl.className = 'card-name';
+      nameEl.textContent = name;
+      info.appendChild(nameEl);
+
+      const metaEl = document.createElement('div');
+      metaEl.className = 'card-meta';
+      const metaParts = [];
+      if (address) metaParts.push(address);
+      if (cuisine) metaParts.push('Cuisine: ' + cuisine);
+      metaEl.textContent = metaParts.join(' · ');
+      info.appendChild(metaEl);
+      card.appendChild(info);
+
+      const osmType = el.type === 'way' ? 'way' : 'node';
+      const link    = document.createElement('a');
+      link.className  = 'card-link';
+      link.href       = 'https://www.openstreetmap.org/' + osmType + '/' + el.id;
+      link.target     = '_blank';
+      link.rel        = 'noopener noreferrer';
+      link.textContent = 'View on map ↗';
+      card.appendChild(link);
+
+      card.addEventListener('click', function (e) {
+        if (e.target.tagName === 'A') return;
+        leafletMap.setView(coords, 17);
+        marker.openPopup();
+        card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
+
+      resultsEl.appendChild(card);
+    });
+  }
+
+  function getCoords(el) {
+    if (el.lat != null && el.lon != null) return [el.lat, el.lon];
+    if (el.center) return [el.center.lat, el.center.lon];
+    return null;
+  }
+
+  function setStatus(msg, isError) {
+    const el = document.getElementById('results');
+    el.innerHTML = '';
+    const div = document.createElement('div');
+    div.className = 'status' + (isError ? ' error' : '');
+    div.textContent = msg;
+    el.appendChild(div);
+  }
+
+  function escHtml(str) {
+    return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+}());
+</script>
+</body>
+</html>
